@@ -105,6 +105,30 @@ def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1%}"
 
 
+def _mix_section(result: dict) -> list[str]:
+    before = result.get("without_mix_correction")
+    if before is None:
+        return []
+    lines = [
+        "## Effect of correcting for the topic mix",
+        "",
+        "The same classifier, with and without the correction. "
+        "Each has its own threshold, chosen on the same month.",
+        "",
+        "| | Without | With |",
+        "| --- | --- | --- |",
+    ]
+    for label, get in {
+        "Accuracy, no threshold": lambda r: _pct(r["accuracy"]),
+        "Macro F1": lambda r: f"{r['macro_f1']:.3f}",
+        "Routed alone": lambda r: _pct(r["policies"]["threshold"]["routed_share"]),
+        "Accuracy when routed": lambda r: _pct(r["policies"]["threshold"]["accuracy_when_routed"]),
+        "Cost per 1,000": lambda r: f"{r['policies']['threshold']['cost_per_1000']:,.0f}",
+    }.items():
+        lines.append(f"| {label} | {get(before)} | {get(result)} |")
+    return [*lines, ""]
+
+
 def report(result: dict, title: str) -> str:
     """The evaluation as Markdown. Every figure in the README comes from here."""
     first, last = result["test_months"]
@@ -119,11 +143,12 @@ def report(result: dict, title: str) -> str:
         "| --- | --- |",
         f"| Accuracy, no threshold | {_pct(result['accuracy'])} |",
         f"| Macro F1 | {result['macro_f1']:.3f} |",
-        f"| Accuracy of always picking the largest topic | "
+        f"| Accuracy of always picking the most common training topic | "
         f"{_pct(result['always_largest_topic_accuracy'])} |",
         f"| Calibration error | {_pct(result['calibration_error'])} |",
         f"| Confidence threshold | {result['threshold']:.3f} |",
         "",
+        *_mix_section(result),
         "## Cost of each policy",
         "",
         f"Assumes a wrong route costs {costs['wrong']:g} and a review costs {costs['review']:g}, "

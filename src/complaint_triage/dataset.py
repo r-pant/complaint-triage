@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
+from functools import cache
 from pathlib import Path
 
 from .text import clean, fingerprint, too_short
@@ -48,6 +49,7 @@ def _find_columns(header: list[str]) -> dict[str, int]:
     return found
 
 
+@cache
 def _parse_date(value: str) -> date:
     value = value.strip()
     for pattern in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
@@ -85,6 +87,9 @@ def prepare(
     kept: dict[bytes, tuple[str, str, str]] = {}
     texts: dict[bytes, str] = {}
     for row in rows:
+        if not row["text"].strip():  # most rows: the consumer did not agree to publication
+            skipped["no_text"] += 1
+            continue
         received = _parse_date(row["received"])
         if received < FIRST_DAY:
             skipped["before_first_day"] += 1
@@ -95,7 +100,7 @@ def prepare(
             continue
         text = clean(row["text"])
         if too_short(text):
-            skipped["no_or_short_text"] += 1
+            skipped["short_text"] += 1
             continue
         key = fingerprint(text)
         candidate = (received.isoformat(), row["id"], topic)
@@ -145,6 +150,7 @@ class Windows:
     calibrate: str = "2026-01"
     threshold: str = "2026-03"
     test: str = "2026-04"
+    end: str = "2026-08"  # not included; see docs/design.md
 
     def split(self, complaints: Iterable[Complaint]) -> dict[str, list[Complaint]]:
         parts: dict[str, list[Complaint]] = {
@@ -160,7 +166,7 @@ class Windows:
                 parts["calibrate"].append(c)
             elif c.month < self.test:
                 parts["threshold"].append(c)
-            else:
+            elif c.month < self.end:
                 parts["test"].append(c)
         empty = [name for name, part in parts.items() if not part]
         if empty:

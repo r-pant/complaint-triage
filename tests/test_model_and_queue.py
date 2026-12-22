@@ -110,3 +110,24 @@ def test_route_needs_the_right_columns(model, tmp_path):
     source.write_text("a,b\n1,2\n")
     with pytest.raises(ValueError, match="id and text"):
         route_file(model, source, tmp_path)
+
+
+def test_mix_correction_helps_when_topics_become_rare(parts):
+    """Train on a mix where one topic dominates, then test where it is rare."""
+
+    def thin(complaints, topic, keep_one_in):
+        seen = 0
+        for c in complaints:
+            seen += c.topic == topic
+            if c.topic != topic or seen % keep_one_in == 0:
+                yield c
+
+    train = [c for c in parts["train"] if c.topic == "mortgage"] * 10 + list(
+        thin(parts["train"], "mortgage", 1000)
+    )
+    recent = list(thin(parts["calibrate"], "mortgage", 10))
+    later = list(thin(parts["test"], "mortgage", 10))
+    model = TriageModel(min_df=2).fit(train, recent)
+    corrected = evaluate(model, train, later, Costs())["accuracy"]
+    model.calibrate(recent, correct_mix=False)
+    assert corrected > evaluate(model, train, later, Costs())["accuracy"]

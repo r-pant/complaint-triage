@@ -27,8 +27,14 @@ def _train_and_report(
 ) -> TriageModel:
     parts = windows.split(complaints)
     model = TriageModel(min_df=min_df).fit(parts["train"], parts["calibrate"])
+    # The uncorrected version is measured first so that the final model is the corrected one.
+    model.calibrate(parts["calibrate"], correct_mix=False)
+    model.set_threshold(parts["threshold"], costs)
+    uncorrected = evaluate(model, parts["train"], parts["test"], costs)
+    model.calibrate(parts["calibrate"])
     model.set_threshold(parts["threshold"], costs)
     result = evaluate(model, parts["train"], parts["test"], costs)
+    result["without_mix_correction"] = uncorrected
     result["split_sizes"] = {name: len(part) for name, part in parts.items()}
     folder.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, folder / "model.joblib")

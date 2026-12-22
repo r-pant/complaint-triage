@@ -3,9 +3,9 @@
 from dataclasses import dataclass, field
 
 import numpy as np
-from sklearn.calibration import CalibratedClassifierCV
+from scipy.optimize import minimize_scalar
+from scipy.special import log_softmax
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.frozen import FrozenEstimator
 from sklearn.linear_model import LogisticRegression
 
 from .dataset import Complaint
@@ -53,8 +53,10 @@ class TriageModel:
         self.vectorizer = TfidfVectorizer(
             ngram_range=(1, 2), min_df=min_df, max_features=max_features, sublinear_tf=True
         )
-        self.classifier = LogisticRegression(alpha=alpha, max_iter=500)
-        self.calibrated: CalibratedClassifierCV | None = None
+        self.classifier = LogisticRegression(alpha=alpha, max_iter=500, tol=1e-3)
+        self.train_topics: np.ndarray | None = None
+        self.mix_shift: np.ndarray | None = None
+        self.scale = 1.0
         self.threshold = 1.01  # until one is chosen, everything goes to a person
 
     @property
@@ -68,13 +70,36 @@ class TriageModel:
         unseen = {c.topic for c in calibrate} - set(self.topics)
         if unseen:
             raise ValueError(f"topics missing from training: {sorted(unseen)}")
-        self.calibrated = CalibratedClassifierCV(
-            FrozenEstimator(self.classifier), method="temperature"
-        )
-        self.calibrated.fit(
-            self.vectorizer.transform([c.text for c in calibrate]), [c.topic for c in calibrate]
-        )
+        self.train_topics = self._count(train)
+        self.calibrate(calibrate)
         return self
+
+    def _count(self, complaints: list[Complaint]) -> np.ndarray:
+        """Complaints per topic, plus one so that no topic is ever impossible."""
+        found = np.array([c.topic for c in complaints])
+        return np.array([(found == topic).sum() + 1.0 for topic in self.topics])
+
+    def calibrate(self, recent: list[Complaint], correct_mix: bool = True) -> None:
+        """Fit confidence to recent complaints without retraining the classifier.
+
+        First correct for topics that became more or less common since training, then find
+        the single scale (temperature) that makes the stated confidence most accurate.
+        """
+        now = self._count(recent)
+        shift = np.log(now / now.sum()) - np.log(self.train_topics / self.train_topics.sum())
+        self.mix_shift = shift if correct_mix else np.zeros_like(shift)
+        scores = self._scores([c.text for c in recent])
+        actual = np.searchsorted(self.topics, [c.topic for c in recent])
+        rows = np.arange(len(recent))
+
+        def loss(log_scale: float) -> float:
+            return -log_softmax(scores * np.exp(log_scale), axis=1)[rows, actual].mean()
+
+        self.scale = float(np.exp(minimize_scalar(loss, bounds=(-3, 3), method="bounded").x))
+
+    def _scores(self, cleaned: list[str]) -> np.ndarray:
+        raw = self.classifier.decision_function(self.vectorizer.transform(cleaned))
+        return log_softmax(raw, axis=1) + self.mix_shift
 
     def set_threshold(self, held_out: list[Complaint], costs: Costs) -> float:
         probabilities = self.probabilities([c.text for c in held_out])
@@ -85,9 +110,9 @@ class TriageModel:
 
     def probabilities(self, cleaned: list[str]) -> np.ndarray:
         """Calibrated probabilities, one column per entry in `topics`."""
-        if self.calibrated is None:
+        if self.mix_shift is None:
             raise RuntimeError("the model is not trained")
-        return self.calibrated.predict_proba(self.vectorizer.transform(cleaned))
+        return np.exp(log_softmax(self._scores(cleaned) * self.scale, axis=1))
 
     def evidence(self, cleaned: str, topic: str, count: int = 5) -> list[str]:
         """Words that raised this topic's score most, relative to the average topic."""

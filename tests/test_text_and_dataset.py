@@ -41,7 +41,7 @@ def test_old_and_empty_complaints_are_skipped():
     _, summary = dataset.prepare(
         [row("1", "2023-08-31", LETTER), row("2", "2024-01-01", "")], per_month=10
     )
-    assert summary["skipped"] == {"before_first_day": 1, "no_or_short_text": 1}
+    assert summary["skipped"] == {"before_first_day": 1, "no_text": 1}
 
 
 def test_sampling_is_capped_and_repeatable():
@@ -85,9 +85,10 @@ def test_date_formats(value):
 def test_split_is_by_time_and_rejects_an_empty_part():
     complaints = [
         dataset.Complaint(m, f"{m}-15", "mortgage", "x")
-        for m in ("2025-12", "2026-01", "2026-03", "2026-04")
+        for m in ("2025-12", "2026-01", "2026-03", "2026-04", "2026-08")
     ]
     parts = dataset.Windows().split(complaints)
+    assert [len(part) for part in parts.values()] == [1, 1, 1, 1]
     assert {name: part[0].month for name, part in parts.items()} == {
         "train": "2025-12",
         "calibrate": "2026-01",
