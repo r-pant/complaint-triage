@@ -4,11 +4,11 @@
 
 A team receives complaints as free text. Each one has to reach the group that handles its topic. Sorting by hand is slow; sorting automatically sends some complaints to the wrong group, where they wait and are sent back. The useful question is therefore not only "how accurate is the model?" but "which complaints should the model be allowed to route alone?"
 
-## Scope of the first version
+## Scope
 
-A baseline classifier, a confidence threshold, a review queue for a person, and an evaluation on later months. It runs on a laptop without an API key.
+A baseline classifier, a small fine-tuned language model to compare with it, a confidence threshold, a review queue for a person, and an evaluation on later months. It runs without an API key.
 
-Not in this version: the fine-tuned small language model and the LLM from the full plan. Both will be measured on the same split against this baseline.
+Not in this version: an LLM, which will be measured on the same split.
 
 ## Flow
 
@@ -62,7 +62,7 @@ August 2026 is left out: only one usable complaint from that month was published
 
 ## What the test months influenced
 
-The first version had no mix correction. It was scored on the test months once, and that result is what revealed the problem. The correction was then chosen by comparing both versions on March 2026 only (cost per 1,000: 975 without, 736 with), and the test months were scored again. The optimiser's stopping tolerance was loosened at the same time to train faster. No other choice was made after seeing test results.
+The first version had no mix correction. It was scored on the test months once, and that result is what revealed the problem. The correction was then chosen by comparing both versions on March 2026 only (cost per 1,000: 975 without, 736 with), and the test months were scored again. The optimiser's stopping tolerance was loosened at the same time to train faster. No other choice about the baseline was made after seeing test results. The language model was added later, with its settings committed before training, and was scored on the test months once.
 
 ## Known limits
 

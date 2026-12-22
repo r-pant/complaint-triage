@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from functools import cached_property
 
 import numpy as np
 from scipy.optimize import minimize_scalar
@@ -159,11 +160,14 @@ class LinearModel(TriageModel):
     def raw_scores(self, cleaned: list[str]) -> np.ndarray:
         return self.classifier.decision_function(self.vectorizer.transform(cleaned))
 
+    @cached_property
+    def _words(self) -> np.ndarray:
+        return self.vectorizer.get_feature_names_out()
+
     def evidence(self, cleaned: str, topic: str, count: int = 5) -> list[str]:
         """Words that raised this topic's score most, relative to the average topic."""
         row = self.vectorizer.transform([cleaned])
         column = list(self.topics).index(topic)
         weights = self.classifier.coef_[:, row.indices]
         pull = row.data * (weights[column] - weights.mean(axis=0))
-        names = self.vectorizer.get_feature_names_out()
-        return [str(names[row.indices[i]]) for i in np.argsort(-pull)[:count] if pull[i] > 0]
+        return [str(self._words[row.indices[i]]) for i in np.argsort(-pull)[:count] if pull[i] > 0]
