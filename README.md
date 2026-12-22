@@ -8,9 +8,21 @@ Sorts consumer complaints by topic, and sends the ones it is not sure about to a
 
 ## Results
 
-<!-- results -->
-Not measured on real complaints yet. The demo uses invented complaints, so its scores are not results.
-<!-- /results -->
+Measured on 24,000 real complaints from April to July 2026, all received after the training data:
+
+| Policy | Routed without a person | Accuracy when routed | Cost per 1,000 |
+| --- | --- | --- | --- |
+| Route everything | 100% | 80.4% | 1,962 |
+| A person reviews everything | 0% | n/a | 1,000 |
+| **Route only when confident** | **47.0%** | **95.7%** | **733** |
+
+Cost counts 10 for a wrong route and 1 for a review. Those two numbers are assumptions, and the ranking depends on them.
+
+**What went wrong first.** Until December 2025, about half or more of each month's sample was about credit reporting. From January 2026 the regulator published far fewer of those narratives, and they fell to 2% of the test months. A model that still expected the old mix was barely worth using: it cost 994 per 1,000, against 1,000 for reviewing everything. Correcting for the new mix, without retraining, brought that to 733.
+
+**Where it is still weak.** Rare topics. Of the credit reporting complaints it routed alone, only 51% went to the right place, and for debt management only 4% (2 of 50). The overall 95.7% hides this.
+
+All tables are in [docs/results.md](docs/results.md).
 
 ## Run it
 
@@ -20,7 +32,7 @@ With [uv](https://docs.astral.sh/uv/) installed, this runs every step on invente
 uv run complaint-triage demo
 ```
 
-On the real data (large download from the regulator's site):
+On the real data (an 890 MB download; preparing took about 4 minutes and training 3 on a 4-core machine):
 
 ```sh
 uv run complaint-triage download   # fetch the archive into data/
@@ -47,9 +59,10 @@ flowchart LR
 
 - The classifier is TF-IDF and logistic regression: quick to train on a CPU, and each decision traces back to words.
 - The threshold is the one with the lowest total cost on held-out months, given a cost for a wrong route and a cost for a review. The defaults, 10 and 1, are assumptions. Change them with `train --wrong-cost` and `--review-cost`.
+- Confidence is corrected for topics that have become more or less common since training.
 - The model is tested on months later than anything it was trained on, with repeated template letters removed.
 
-The reasons behind these choices are in [docs/design.md](docs/design.md).
+The reasons behind these choices are in [docs/design.md](docs/design.md). Intended use and limits are in the [model card](docs/model-card.md).
 
 ## Data
 
@@ -59,13 +72,13 @@ Complaint narratives come from the US Consumer Financial Protection Bureau's [pu
 
 - The label is the product the consumer picked, which is sometimes wrong.
 - The cost comparison assumes the reviewer is always right.
-- Narratives are published only with the consumer's consent, so they do not represent all complaints.
+- Published narratives do not represent all complaints. Most complaints have no published text, and the share that does varies widely by topic.
 - Model files are loaded with `joblib`, which can run code. Only load a model you trained yourself.
 - Topics are the 11 on the regulator's form. A complaint about anything else will still be given one of them, or sent to a person.
 
 ## Next
 
-Compare this baseline with a small fine-tuned language model and an LLM on the same split.
+Improve the rare topics, then compare this baseline with a small fine-tuned language model and an LLM on the same split.
 
 ## Tests
 
