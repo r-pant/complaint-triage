@@ -6,27 +6,30 @@ from itertools import chain
 from pathlib import Path
 
 import joblib
+import numpy as np
 
 from . import archive, dataset, demo
-from .evaluate import evaluate, report
-from .model import Costs, TriageModel
+from .compare import compare
+from .evaluate import evaluate, predictions, report
+from .model import Costs, LinearModel, TriageModel
 from .queue import review, route_file
 
 DATA = Path("data")
 ARTIFACTS = Path("artifacts")
 MODEL = ARTIFACTS / "model.joblib"
+FINETUNED = ARTIFACTS / "finetuned"
 
 
 def _train_and_report(
+    model: TriageModel,
     complaints: list[dataset.Complaint],
     windows: dataset.Windows,
     costs: Costs,
     folder: Path,
     title: str,
-    min_df: int = 5,
 ) -> TriageModel:
     parts = windows.split(complaints)
-    model = TriageModel(min_df=min_df).fit(parts["train"], parts["calibrate"])
+    model.fit(parts["train"], parts["calibrate"])
     # The uncorrected version is measured first so that the final model is the corrected one.
     model.calibrate(parts["calibrate"], correct_mix=False)
     model.set_threshold(parts["threshold"], costs)
@@ -38,6 +41,14 @@ def _train_and_report(
     result["split_sizes"] = {name: len(part) for name, part in parts.items()}
     folder.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, folder / "model.joblib")
+    actual, predicted, confidence = predictions(model, parts["test"])
+    np.savez(
+        folder / "outcomes.npz",
+        ids=np.array([c.id for c in parts["test"]]),
+        actual=actual,
+        correct=predicted == actual,
+        routed=confidence >= model.threshold,
+    )
     (folder / "metrics.json").write_text(json.dumps(result, indent=2) + "\n")
     text = report(result, title)
     (folder / "report.md").write_text(text)
@@ -49,12 +60,12 @@ def _demo(args: argparse.Namespace) -> None:
     months = [f"2025-{m:02d}" for m in range(7, 13)] + [f"2026-{m:02d}" for m in range(1, 6)]
     complaints, _ = dataset.prepare(demo.rows(months), per_month=1000)
     model = _train_and_report(
+        LinearModel(min_df=2),
         complaints,
         dataset.Windows(),
         Costs(),
         Path("demo-output"),
         "Demo on invented complaints (not a real result)",
-        min_df=2,
     )
     for text in (
         "My mortgage servicer lost my escrow payment and now says I am late.",
@@ -83,12 +94,34 @@ def _prepare(args: argparse.Namespace) -> None:
 
 def _train(args: argparse.Namespace) -> None:
     _train_and_report(
+        LinearModel(),
         dataset.load(DATA / "complaints.jsonl"),
         dataset.Windows(),
         Costs(args.wrong_cost, args.review_cost),
         ARTIFACTS,
         "Results: TF-IDF and logistic regression",
     )
+
+
+def _finetune(args: argparse.Namespace) -> None:
+    try:
+        from .finetune import LanguageModel
+    except ImportError as error:
+        raise SystemExit(f"{error}; install with: uv sync --extra finetune") from error
+    _train_and_report(
+        LanguageModel(args.base, checkpoint=FINETUNED / "checkpoint.pt"),
+        dataset.load(DATA / "complaints.jsonl"),
+        dataset.Windows(),
+        Costs(args.wrong_cost, args.review_cost),
+        FINETUNED,
+        f"Results: fine-tuned {args.base}",
+    )
+
+
+def _compare(args: argparse.Namespace) -> None:
+    text = compare({"Baseline": ARTIFACTS, "Fine-tuned": FINETUNED})
+    (ARTIFACTS / "comparison.md").write_text(text)
+    print(text)
 
 
 def _route(args: argparse.Namespace) -> None:
@@ -115,9 +148,13 @@ def main(argv: list[str] | None = None) -> None:
     p = add("prepare", _prepare, "clean, deduplicate and sample the archive")
     p.add_argument("--per-month", type=int, default=6000)
     p.add_argument("--seed", type=int, default=0)
-    p = add("train", _train, "train, set the threshold and evaluate on later months")
-    p.add_argument("--wrong-cost", type=float, default=Costs.wrong)
-    p.add_argument("--review-cost", type=float, default=Costs.review)
+    train = add("train", _train, "train, set the threshold and evaluate on later months")
+    finetune = add("finetune", _finetune, "the same with a small language model")
+    finetune.add_argument("--base", default="google/bert_uncased_L-4_H-512_A-8")
+    for p in (train, finetune):
+        p.add_argument("--wrong-cost", type=float, default=Costs.wrong)
+        p.add_argument("--review-cost", type=float, default=Costs.review)
+    add("compare", _compare, "compare the two models on the same test complaints")
     p = add("route", _route, "route a CSV with id and text columns")
     p.add_argument("csv", type=Path)
     p.add_argument("--model", type=Path, default=MODEL, help="only load a model you trained")

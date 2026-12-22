@@ -1,5 +1,6 @@
-"""The baseline: TF-IDF and logistic regression, calibrated on later months."""
+"""Routing with calibrated confidence, and the baseline classifier."""
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -48,25 +49,34 @@ def choose_threshold(confidence: np.ndarray, correct: np.ndarray, costs: Costs) 
     return best
 
 
-class TriageModel:
-    def __init__(self, min_df: int = 5, max_features: int = 200_000, alpha: float = 0.3):
-        self.vectorizer = TfidfVectorizer(
-            ngram_range=(1, 2), min_df=min_df, max_features=max_features, sublinear_tf=True
-        )
-        self.classifier = LogisticRegression(alpha=alpha, max_iter=500, tol=1e-3)
+class TriageModel(ABC):
+    """Everything around a classifier: calibration, the threshold and the decision.
+
+    A subclass supplies the classifier, so different models are compared on equal terms.
+    """
+
+    topics: np.ndarray  # sorted
+
+    def __init__(self) -> None:
         self.train_topics: np.ndarray | None = None
         self.mix_shift: np.ndarray | None = None
         self.scale = 1.0
         self.threshold = 1.01  # until one is chosen, everything goes to a person
 
-    @property
-    def topics(self) -> np.ndarray:
-        return self.classifier.classes_
+    @abstractmethod
+    def learn(self, train: list[Complaint]) -> None:
+        """Train the classifier and set `topics`."""
+
+    @abstractmethod
+    def raw_scores(self, cleaned: list[str]) -> np.ndarray:
+        """Uncalibrated scores (logits), one column per entry in `topics`."""
+
+    def evidence(self, cleaned: str, topic: str, count: int = 5) -> list[str]:
+        """Words behind a topic, or nothing if the model cannot say."""
+        return []
 
     def fit(self, train: list[Complaint], calibrate: list[Complaint]) -> "TriageModel":
-        self.classifier.fit(
-            self.vectorizer.fit_transform([c.text for c in train]), [c.topic for c in train]
-        )
+        self.learn(train)
         unseen = {c.topic for c in calibrate} - set(self.topics)
         if unseen:
             raise ValueError(f"topics missing from training: {sorted(unseen)}")
@@ -98,8 +108,7 @@ class TriageModel:
         self.scale = float(np.exp(minimize_scalar(loss, bounds=(-3, 3), method="bounded").x))
 
     def _scores(self, cleaned: list[str]) -> np.ndarray:
-        raw = self.classifier.decision_function(self.vectorizer.transform(cleaned))
-        return log_softmax(raw, axis=1) + self.mix_shift
+        return log_softmax(self.raw_scores(cleaned), axis=1) + self.mix_shift
 
     def set_threshold(self, held_out: list[Complaint], costs: Costs) -> float:
         probabilities = self.probabilities([c.text for c in held_out])
@@ -113,15 +122,6 @@ class TriageModel:
         if self.mix_shift is None:
             raise RuntimeError("the model is not trained")
         return np.exp(log_softmax(self._scores(cleaned) * self.scale, axis=1))
-
-    def evidence(self, cleaned: str, topic: str, count: int = 5) -> list[str]:
-        """Words that raised this topic's score most, relative to the average topic."""
-        row = self.vectorizer.transform([cleaned])
-        column = list(self.topics).index(topic)
-        weights = self.classifier.coef_[:, row.indices]
-        pull = row.data * (weights[column] - weights.mean(axis=0))
-        names = self.vectorizer.get_feature_names_out()
-        return [str(names[row.indices[i]]) for i in np.argsort(-pull)[:count] if pull[i] > 0]
 
     def decide(self, text: str) -> Decision:
         cleaned = clean(text)
@@ -138,3 +138,32 @@ class TriageModel:
             suggestions=suggestions,
             evidence=self.evidence(cleaned, best),
         )
+
+
+class LinearModel(TriageModel):
+    """The baseline: TF-IDF and logistic regression."""
+
+    def __init__(self, min_df: int = 5, max_features: int = 200_000, alpha: float = 0.3):
+        super().__init__()
+        self.vectorizer = TfidfVectorizer(
+            ngram_range=(1, 2), min_df=min_df, max_features=max_features, sublinear_tf=True
+        )
+        self.classifier = LogisticRegression(alpha=alpha, max_iter=500, tol=1e-3)
+
+    def learn(self, train: list[Complaint]) -> None:
+        self.classifier.fit(
+            self.vectorizer.fit_transform([c.text for c in train]), [c.topic for c in train]
+        )
+        self.topics = self.classifier.classes_
+
+    def raw_scores(self, cleaned: list[str]) -> np.ndarray:
+        return self.classifier.decision_function(self.vectorizer.transform(cleaned))
+
+    def evidence(self, cleaned: str, topic: str, count: int = 5) -> list[str]:
+        """Words that raised this topic's score most, relative to the average topic."""
+        row = self.vectorizer.transform([cleaned])
+        column = list(self.topics).index(topic)
+        weights = self.classifier.coef_[:, row.indices]
+        pull = row.data * (weights[column] - weights.mean(axis=0))
+        names = self.vectorizer.get_feature_names_out()
+        return [str(names[row.indices[i]]) for i in np.argsort(-pull)[:count] if pull[i] > 0]

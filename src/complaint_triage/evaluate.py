@@ -32,14 +32,23 @@ def _policy(correct: np.ndarray, routed: np.ndarray, costs: Costs) -> dict:
     }
 
 
+def predictions(
+    model: TriageModel, complaints: list[Complaint]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The actual topic, the predicted topic and the confidence for each complaint."""
+    probabilities = model.probabilities([c.text for c in complaints])
+    return (
+        np.array([c.topic for c in complaints]),
+        model.topics[probabilities.argmax(axis=1)],
+        probabilities.max(axis=1),
+    )
+
+
 def evaluate(
     model: TriageModel, train: list[Complaint], test: list[Complaint], costs: Costs
 ) -> dict:
-    actual = np.array([c.topic for c in test])
+    actual, predicted, confidence = predictions(model, test)
     months = np.array([c.month for c in test])
-    probabilities = model.probabilities([c.text for c in test])
-    predicted = model.topics[probabilities.argmax(axis=1)]
-    confidence = probabilities.max(axis=1)
     correct = predicted == actual
     routed = confidence >= model.threshold
 

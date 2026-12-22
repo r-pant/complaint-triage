@@ -16,6 +16,12 @@ dependencies = [
     "scipy>=1.14",
 ]
 
+[project.optional-dependencies]
+finetune = [
+    "torch>=2.8",
+    "transformers>=5",
+]
+
 [project.scripts]
 complaint-triage = "complaint_triage.cli:main"
 

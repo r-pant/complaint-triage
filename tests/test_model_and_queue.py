@@ -6,7 +6,7 @@ import pytest
 
 from complaint_triage import dataset, demo
 from complaint_triage.evaluate import calibration_error, evaluate, report
-from complaint_triage.model import Costs, TriageModel, choose_threshold
+from complaint_triage.model import Costs, LinearModel, choose_threshold
 from complaint_triage.queue import review, route_file
 
 CLEAR = "My mortgage servicer lost my escrow payment and says I am late."
@@ -22,7 +22,7 @@ def parts():
 
 @pytest.fixture(scope="module")
 def model(parts):
-    model = TriageModel(min_df=2).fit(parts["train"], parts["calibrate"])
+    model = LinearModel(min_df=2).fit(parts["train"], parts["calibrate"])
     model.set_threshold(parts["threshold"], Costs())
     return model
 
@@ -52,7 +52,7 @@ def test_threshold_extremes():
 
 
 def test_untrained_model_routes_nothing():
-    assert TriageModel().threshold > 1
+    assert LinearModel().threshold > 1
 
 
 def test_clear_complaint_is_routed_and_vague_one_goes_to_a_person(model):
@@ -127,7 +127,7 @@ def test_mix_correction_helps_when_topics_become_rare(parts):
     )
     recent = list(thin(parts["calibrate"], "mortgage", 10))
     later = list(thin(parts["test"], "mortgage", 10))
-    model = TriageModel(min_df=2).fit(train, recent)
+    model = LinearModel(min_df=2).fit(train, recent)
     corrected = evaluate(model, train, later, Costs())["accuracy"]
     model.calibrate(recent, correct_mix=False)
     assert corrected > evaluate(model, train, later, Costs())["accuracy"]
