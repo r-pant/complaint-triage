@@ -105,16 +105,16 @@ def _train(args: argparse.Namespace) -> None:
 
 def _finetune(args: argparse.Namespace) -> None:
     try:
-        from .finetune import LanguageModel
+        from .finetune import BASE, LanguageModel
     except ImportError as error:
         raise SystemExit(f"{error}; install with: uv sync --extra finetune") from error
     _train_and_report(
-        LanguageModel(args.base, checkpoint=FINETUNED / "checkpoint.pt"),
+        LanguageModel(checkpoint=FINETUNED / "checkpoint.pt"),
         dataset.load(DATA / "complaints.jsonl"),
         dataset.Windows(),
         Costs(args.wrong_cost, args.review_cost),
         FINETUNED,
-        f"Results: fine-tuned {args.base}",
+        f"Results: fine-tuned {BASE}",
     )
 
 
@@ -150,7 +150,6 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--seed", type=int, default=0)
     train = add("train", _train, "train, set the threshold and evaluate on later months")
     finetune = add("finetune", _finetune, "the same with a small language model")
-    finetune.add_argument("--base", default="google/bert_uncased_L-4_H-512_A-8")
     for p in (train, finetune):
         p.add_argument("--wrong-cost", type=float, default=Costs.wrong)
         p.add_argument("--review-cost", type=float, default=Costs.review)

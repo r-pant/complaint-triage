@@ -47,6 +47,8 @@ flowchart LR
 
 **Very short text always goes to a person.** Fewer than five usable words is not enough evidence, whatever the model says.
 
+**One small language model, one set of settings.** The comparison model is Google's BERT-small (4 layers, 29 million weights), chosen because it trains on a 4-core CPU. It gets the same training complaints, topic-mix correction, calibration and threshold rule as the baseline. Its settings were fixed before training and not tuned: one pass over the data, the first 256 tokens of each complaint, batches of 32, and a learning rate of 0.0001. Tuning could improve it, so a small gap in the baseline's favour would not settle the question.
+
 ## Data windows
 
 | Use | Months received |

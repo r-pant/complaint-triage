@@ -12,13 +12,19 @@ from transformers import AutoModelForSequenceClassification, AutoTokenizer
 from .dataset import Complaint
 from .model import TriageModel
 
+# Google's original upload is only in a format that can run code when loaded. This commit is
+# Hugging Face's automatic conversion of the same weights to safetensors.
+BASE = "google/bert_uncased_L-4_H-512_A-8"
+REVISION = "c506ed879334e32a2df629e5bf3d3da186e2fe58"
+
 
 class LanguageModel(TriageModel):
     """Trains in resumable steps, so an interrupted run continues where it stopped."""
 
     def __init__(
         self,
-        base: str,
+        base: str = BASE,
+        revision: str | None = None,
         max_tokens: int = 256,
         epochs: int = 1,
         batch_size: int = 32,
@@ -29,6 +35,7 @@ class LanguageModel(TriageModel):
     ):
         super().__init__()
         self.base = base
+        self.revision = revision or (REVISION if base == BASE else None)
         self.max_tokens = max_tokens
         self.epochs = epochs
         self.batch_size = batch_size
@@ -74,9 +81,13 @@ class LanguageModel(TriageModel):
         torch.manual_seed(self.seed)
         self._cache.clear()
         self.topics = np.unique([c.topic for c in train])
-        self.tokenizer = AutoTokenizer.from_pretrained(self.base)
+        self.tokenizer = AutoTokenizer.from_pretrained(self.base, revision=self.revision)
         self.network = AutoModelForSequenceClassification.from_pretrained(
-            self.base, num_labels=len(self.topics), dtype=torch.float32
+            self.base,
+            revision=self.revision,
+            num_labels=len(self.topics),
+            dtype=torch.float32,
+            use_safetensors=True,
         )
         encoded = self._encode([c.text for c in train])
         labels = torch.tensor(np.searchsorted(self.topics, [c.topic for c in train]))
@@ -91,7 +102,14 @@ class LanguageModel(TriageModel):
             lambda step: min((step + 1) / warmup, (len(batches) - step) / len(batches)),
         )
         # A checkpoint only fits the run that wrote it.
-        run = [self.base, self.max_tokens, self.epochs, self.batch_size, self.learning_rate]
+        run = [
+            self.base,
+            self.revision,
+            self.max_tokens,
+            self.epochs,
+            self.batch_size,
+            self.learning_rate,
+        ]
         run += [self.seed, len(train), len(batches)]
         start = 0
         if self.checkpoint and self.checkpoint.exists():
