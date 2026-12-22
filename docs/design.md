@@ -1,0 +1,61 @@
+# Design
+
+## Problem
+
+A team receives complaints as free text. Each one has to reach the group that handles its topic. Sorting by hand is slow; sorting automatically sends some complaints to the wrong group, where they wait and are sent back. The useful question is therefore not only "how accurate is the model?" but "which complaints should the model be allowed to route alone?"
+
+## Scope of the first version
+
+A baseline classifier, a confidence threshold, a review queue for a person, and an evaluation on later months. It runs on a laptop without an API key.
+
+Not in this version: the fine-tuned small language model and the LLM from the full plan. Both will be measured on the same split against this baseline.
+
+## Flow
+
+```mermaid
+flowchart LR
+    A[Archive ZIPs] --> B[Prepare: clean, deduplicate, sample by month]
+    B --> C[Train on early months]
+    C --> D[Calibrate, then set threshold on the next months]
+    D --> E[Evaluate on the latest months]
+    N[New complaint] --> M{Confident enough?}
+    D --> M
+    M -- yes --> R[Routed to topic]
+    M -- no --> Q[Review queue: top 3 topics and the words behind them]
+    Q --> P[Person decides]
+```
+
+## Decisions
+
+**Only complaints received from September 2023.** The regulator changed its list of products on 24 August 2023, splitting and moving several. From September 2023 the label is one of the same 11 products, so no old label has to be guessed into a new one. An unknown label is counted and reported, never silently dropped.
+
+**The consumer's own product choice is the label.** It is the only label available. Consumers sometimes choose the wrong product, so a share of the "errors" are label noise and no model can reach 100%.
+
+**Split by time, not at random.** A deployed model always sees complaints written after its training data. A random split would hide drift.
+
+**Remove repeated letters.** Many complaints are copies of a template with different names and amounts. Copies are matched after removing redactions, numbers and punctuation, and only the earliest is kept across all months. Otherwise the test set would contain letters the model had already seen.
+
+**Sample evenly by month.** Each month contributes up to a fixed number of complaints, chosen at random with a fixed seed. Within a month the topic mix is left as it is after deduplication.
+
+**TF-IDF and logistic regression as the baseline.** It trains in minutes on a CPU, and each decision can be traced to words. A larger model has to beat it by enough to justify its cost.
+
+**Calibrate before using a threshold.** A threshold on confidence only means something if 90% confidence is right about 90% of the time. Temperature scaling is fitted on months the classifier has not seen.
+
+**Choose the threshold by cost.** A wrong route costs `wrong_cost` and a review costs `review_cost`. The defaults are 10 and 1. These are assumptions, not measurements: change them to match a real team. The threshold is the one with the lowest cost on a second set of held-out months, and it is then fixed before the test months are opened.
+
+**Very short text always goes to a person.** Fewer than five usable words is not enough evidence, whatever the model says.
+
+## Data windows
+
+| Use | Months received |
+| --- | --- |
+| Train | September 2023 to December 2025 |
+| Calibrate | January to February 2026 |
+| Choose threshold | March 2026 |
+| Test | April to 14 August 2026 |
+
+## Known limits
+
+- The cost comparison assumes the reviewer is always right.
+- Published narratives come only from consumers who agreed to publication, so they are not a random sample of complaints.
+- The archive ended in August 2026. Later drift cannot be measured with it.
